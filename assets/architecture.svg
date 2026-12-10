@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320" role="img" aria-labelledby="t d">
+  <title id="t">StillWatch system architecture</title>
+  <desc id="d">Sensors feed an ESP32 that computes a risk score and drives local alerts, then sends readings over WiFi to a Flask server that powers a live map dashboard.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9z" fill="#5FC4C4"/></marker>
+    <style>
+      .h{font:700 18px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF}
+      .bt{font:700 20px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF}
+      .bs{font:400 14px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC}
+      .note{font:700 14px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#E3A500;letter-spacing:1px}
+      .flow{stroke:#5FC4C4;stroke-width:3;fill:none;stroke-dasharray:7 6;animation:flow 1s linear infinite}
+      @keyframes flow{to{stroke-dashoffset:-13}}
+      @media (prefers-reduced-motion:reduce){.flow{animation:none}}
+    </style>
+  </defs>
+  <rect width="1000" height="320" rx="18" fill="#0C1E22"/>
+  <text class="h" x="30" y="38">How data flows</text>
+  <rect x="30" y="60" width="140" height="100" rx="14" fill="#12292F" stroke="#2A7F7F" stroke-width="2"/>
+  <text class="bt" x="100.0" y="94" text-anchor="middle">Sense</text>
+  <text class="bs" x="100.0" y="118" text-anchor="middle">Ultrasonic + DHT22</text>
+  <text class="bs" x="100.0" y="136" text-anchor="middle">+ water probe</text>
+  <rect x="230" y="60" width="140" height="100" rx="14" fill="#12292F" stroke="#2A7F7F" stroke-width="2"/>
+  <text class="bt" x="300.0" y="94" text-anchor="middle">ESP32</text>
+  <text class="bs" x="300.0" y="118" text-anchor="middle">Standing time</text>
+  <text class="bs" x="300.0" y="136" text-anchor="middle">+ risk score</text>
+  <rect x="430" y="60" width="140" height="100" rx="14" fill="#12292F" stroke="#2A7F7F" stroke-width="2"/>
+  <text class="bt" x="500.0" y="94" text-anchor="middle">WiFi</text>
+  <text class="bs" x="500.0" y="118" text-anchor="middle">HTTP POST</text>
+  <text class="bs" x="500.0" y="136" text-anchor="middle">+ API key</text>
+  <rect x="630" y="60" width="140" height="100" rx="14" fill="#12292F" stroke="#2A7F7F" stroke-width="2"/>
+  <text class="bt" x="700.0" y="94" text-anchor="middle">Flask server</text>
+  <text class="bs" x="700.0" y="118" text-anchor="middle">REST API</text>
+  <text class="bs" x="700.0" y="136" text-anchor="middle">+ history</text>
+  <rect x="830" y="60" width="140" height="100" rx="14" fill="#12292F" stroke="#2A7F7F" stroke-width="2"/>
+  <text class="bt" x="900.0" y="94" text-anchor="middle">Dashboard</text>
+  <text class="bs" x="900.0" y="118" text-anchor="middle">Live risk map</text>
+  <text class="bs" x="900.0" y="136" text-anchor="middle">+ trend chart</text>
+  <rect x="230" y="215" width="140" height="80" rx="14" fill="#12292F" stroke="#E3A500" stroke-width="2"/>
+  <text class="bt" x="300.0" y="249" text-anchor="middle">Local alerts</text>
+  <text class="bs" x="300.0" y="273" text-anchor="middle">TFT, LEDs, buzzer</text>
+  <line class="flow" x1="174" y1="110" x2="224" y2="110" marker-end="url(#ah)"/>
+  <line class="flow" x1="374" y1="110" x2="424" y2="110" marker-end="url(#ah)"/>
+  <line class="flow" x1="574" y1="110" x2="624" y2="110" marker-end="url(#ah)"/>
+  <line class="flow" x1="774" y1="110" x2="824" y2="110" marker-end="url(#ah)"/>
+  <line class="flow" x1="300" y1="164" x2="300" y2="209" marker-end="url(#ah)"/>
+  <text class="note" x="392" y="260">WORKS WITHOUT INTERNET</text>
+</svg>
