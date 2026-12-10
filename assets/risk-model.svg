@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="230" viewBox="0 0 1000 230" role="img" aria-labelledby="t d">
+  <title id="t">StillWatch risk model</title>
+  <desc id="d">A bar from 0 to 100 split into Low below 35, Medium from 35 to 65 and High above 65, with a marker sliding along it.</desc>
+  <defs>
+    <clipPath id="bar"><rect x="30" y="86" width="940" height="38" rx="19"/></clipPath>
+    <style>
+      .h{font:700 22px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF}
+      .seg{font:700 16px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF;letter-spacing:2px}
+      .seg.dark{fill:#0C1E22}
+      .tick{font:400 15px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC}
+      .cap{font:400 16px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC}
+      .mk{animation:slide 9s ease-in-out infinite alternate}
+      @keyframes slide{from{transform:translateX(0)}to{transform:translateX(940px)}}
+      @media (prefers-reduced-motion:reduce){.mk{animation:none;transform:translateX(414px)}}
+    </style>
+  </defs>
+  <rect width="1000" height="230" rx="18" fill="#0C1E22"/>
+  <text class="h" x="30" y="44">Risk score R = 0.5 S + 0.3 T + 0.2 H</text>
+  <g clip-path="url(#bar)">
+    <rect x="30" y="86" width="329" height="38" fill="#2FA06B"/>
+    <rect x="359" y="86" width="282" height="38" fill="#E3A500"/>
+    <rect x="641" y="86" width="329" height="38" fill="#D8473B"/>
+  </g>
+  <text class="seg" x="194" y="111" text-anchor="middle">LOW</text>
+  <text class="seg dark" x="500" y="111" text-anchor="middle">MEDIUM</text>
+  <text class="seg" x="805" y="111" text-anchor="middle">HIGH</text>
+  <g class="mk">
+    <path d="M30 80 L21 62 L39 62 Z" fill="#FFFFFF"/>
+    <rect x="28.5" y="80" width="3" height="50" rx="1.5" fill="#FFFFFF"/>
+  </g>
+  <text class="tick" x="30" y="150" text-anchor="middle">0</text>
+  <text class="tick" x="359" y="150" text-anchor="middle">35</text>
+  <text class="tick" x="641" y="150" text-anchor="middle">65</text>
+  <text class="tick" x="970" y="150" text-anchor="middle">100</text>
+  <text class="cap" x="30" y="188">Example: 25.5 °C and 69% humidity, water just detected: R = 0.5×0 + 0.3×100 + 0.2×70 = 44 (Medium)</text>
+  <text class="cap" x="30" y="212">About 50 hours of unchanged water would push this node above 65 (High).</text>
+</svg>
