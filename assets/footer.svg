@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="190" viewBox="0 0 1280 190" role="img" aria-labelledby="t d">
+  <title id="t">StillWatch footer</title>
+  <desc id="d">Animated water waves above the text: StillWatch, built for a safer Bangladesh, SDG 3, 11 and 13.</desc>
+  <defs>
+    <style>
+      .w1{animation:drift 11s linear infinite}
+      .w2{animation:drift 8s linear infinite reverse}
+      .w3{animation:drift 14s linear infinite}
+      @keyframes drift{from{transform:translateX(0)}to{transform:translateX(-320px)}}
+      .t1{font:700 26px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF}
+      .t2{font:400 17px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC;letter-spacing:2px}
+      @media (prefers-reduced-motion:reduce){.w1,.w2,.w3{animation:none}}
+    </style>
+  </defs>
+  <path class="w1" d="M0 40 q80.0 -16 160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 L2240 190 L0 190 Z" fill="#1B5257" opacity=".75"/>
+  <path class="w2" d="M0 56 q80.0 -14 160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 L2240 190 L0 190 Z" fill="#12292F" opacity=".9"/>
+  <path class="w3" d="M0 72 q80.0 -10 160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 t160 0 L2240 190 L0 190 Z" fill="#0C1E22"/>
+  <text class="t1" x="640" y="118" text-anchor="middle">StillWatch</text>
+  <text class="t2" x="640" y="150" text-anchor="middle">BUILT FOR A SAFER BANGLADESH  ·  SDG 3  ·  11  ·  13</text>
+</svg>
