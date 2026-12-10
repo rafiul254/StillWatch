@@ -1,0 +1,27 @@
+# ---------- PlatformIO / VS Code ----------
+.pio/
+.vscode/
+
+# ---------- Secrets and local configuration (never commit) ----------
+firmware/include/config.h
+.env
+*.env
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ---------- OS and editor files ----------
+.DS_Store
+Thumbs.db
+.idea/
+
+# ---------- Logs ----------
+*.log
+
+# ---------- Large media: host videos on YouTube or GitHub Releases instead ----------
+*.mp4
+*.mov
+*.zip
