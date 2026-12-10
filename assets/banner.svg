@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="t d">
+  <title id="t">StillWatch</title>
+  <desc id="d">Animated banner for StillWatch, an IoT standing-water monitoring and dengue risk alert system. Water ripples spread and a green, yellow and red risk indicator cycles.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C1E22"/>
+      <stop offset="0.6" stop-color="#12292F"/>
+      <stop offset="1" stop-color="#1B5257"/>
+    </linearGradient>
+    <style>
+      .title{font:800 92px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#FFFFFF}
+      .sub{font:400 29px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC}
+      .tags{font:700 19px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#E3A500;letter-spacing:3px}
+      .lbl{font:700 14px 'Segoe UI','Helvetica Neue',Arial,sans-serif;fill:#B9D0CC;letter-spacing:2px}
+      .ring{fill:none;stroke:#5FC4C4;stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center;animation:ripple 4.5s ease-out infinite}
+      .r2{animation-delay:1.5s}
+      .r3{animation-delay:3s}
+      @keyframes ripple{0%{transform:scale(.18);opacity:.9}100%{transform:scale(1);opacity:0}}
+      .drop{transform-box:fill-box;transform-origin:center;animation:bob 3s ease-in-out infinite}
+      @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+      .dot{opacity:.2;animation:lit 6s infinite}
+      .d1{fill:#2FA06B}
+      .d2{fill:#E3A500;animation-delay:2s}
+      .d3{fill:#D8473B;animation-delay:4s}
+      @keyframes lit{0%,30%{opacity:1}36%,100%{opacity:.2}}
+      @media (prefers-reduced-motion:reduce){.ring,.drop,.dot{animation:none}.dot{opacity:1}}
+    </style>
+  </defs>
+  <rect width="1280" height="320" fill="url(#bg)"/>
+  <g>
+    <circle class="ring" cx="1040" cy="145" r="120"/>
+    <circle class="ring r2" cx="1040" cy="145" r="120"/>
+    <circle class="ring r3" cx="1040" cy="145" r="120"/>
+  </g>
+  <g class="drop">
+    <path d="M1040 98 C1040 98 1010 137 1010 158 a30 30 0 0 0 60 0 C1070 137 1040 98 1040 98Z" fill="#7FD6D6"/>
+    <path d="M1026 160 a14 14 0 0 0 10 14" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+  </g>
+  <text class="title" x="80" y="150">StillWatch</text>
+  <text class="sub" x="84" y="200">Standing-water monitoring and dengue risk alerts</text>
+  <text class="tags" x="84" y="254">ESP32  ·  FLASK  ·  PLATFORMIO  ·  SDG 3 · 11 · 13</text>
+  <circle class="dot d1" cx="950" cy="262" r="11"/>
+  <circle class="dot d2" cx="1040" cy="262" r="11"/>
+  <circle class="dot d3" cx="1130" cy="262" r="11"/>
+  <text class="lbl" x="950" y="298" text-anchor="middle">LOW</text>
+  <text class="lbl" x="1040" y="298" text-anchor="middle">MEDIUM</text>
+  <text class="lbl" x="1130" y="298" text-anchor="middle">HIGH</text>
+</svg>
