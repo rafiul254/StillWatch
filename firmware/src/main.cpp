@@ -1,339 +1,152 @@
+// StillWatch 2.0: habitat risk + acoustic vector confirmation
 #include <Arduino.h>
-#include <WiFi.h>
-#include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
-#include <TFT_eSPI.h>
-#if __has_include("config.h")
+#include <TinyGPSPlus.h>
+#include <time.h>
 #include "config.h"
-#else
-// Keep a clean checkout buildable; use config.h for real device credentials.
-#include "config.example.h"
-#endif
+#include "audio.h"
+#include "display.h"
+#include "net.h"
 
-// ---------- Pins ----------
-constexpr uint8_t PIN_DHT         = 4;
-constexpr uint8_t PIN_TRIG        = 26;
-constexpr uint8_t PIN_ECHO        = 27;   // through the 1k/2k voltage divider
-constexpr uint8_t PIN_PROBE_PWR   = 25;   // powered only while reading
-constexpr uint8_t PIN_PROBE_SENSE = 34;   // input only, 100k to GND
-constexpr uint8_t PIN_LED_G       = 16;
-constexpr uint8_t PIN_LED_Y       = 17;
-constexpr uint8_t PIN_LED_R       = 21;
-constexpr uint8_t PIN_BUZZER      = 13;
-constexpr uint8_t PIN_BOOT        = 0;    // BOOT button on the DevKit = demo mode toggle
+enum { PROBE_PWR = 22, PROBE_IN = 34, TRIG = 26, ECHO_PIN = 27, DHT_PIN = 4,
+       LED_G = 16, LED_Y = 17, LED_R = 21, BUZZ = 13, GPS_RX = 35, VIB = 39, BOOT = 0 };
 
-// ---------- Tunables ----------
-constexpr bool     HAS_YELLOW_LED       = true;   // false: yellow is shown as green + red together
-constexpr uint32_t SAMPLE_MS            = 2000;   // DHT22 needs at least 2 s between reads
-constexpr uint32_t POST_MS              = 10000;
-constexpr float    LEVEL_TOLERANCE_CM   = 1.0f;   // level change bigger than this = water was disturbed
-constexpr float    MIN_DEPTH_CM         = 1.0f;   // ultrasonic depth that counts as "water present"
-constexpr int      PROBE_WET_THRESHOLD  = 600;    // 0..4095, calibrate with the serial monitor
-constexpr float    REAL_SEC_PER_HOUR    = 3600.0f;
-constexpr float    DEMO_SEC_PER_HOUR    = 1.0f;   // demo mode: 1 real second = 1 simulated hour
+DHT dht(DHT_PIN, DHT22);
+TinyGPSPlus gps;
+volatile uint32_t pulses = 0;
+void IRAM_ATTR onVib() { pulses++; }
 
-// Risk model weights (must match the report): R = 0.5 S + 0.3 T + 0.2 H
-constexpr float W_S = 0.5f, W_T = 0.3f, W_H = 0.2f;
-constexpr float MEDIUM_FROM = 35.0f, HIGH_ABOVE = 65.0f;
-constexpr float STANDING_FULL_HOURS = 120.0f;  // 5 days of undisturbed water = full standing score
+float tempC = NAN, hum = NAN, depth = NAN, baseDepth = -1, standingH = 0, risk = 0;
+double lat = NODE_LAT, lon = NODE_LON;
+bool wet = false, demo = false, confirmed = false;
+uint32_t stillSince = 0, lastDisturb = 0, seq = 0;
+int disturbCount = 0;
+const char* event = "";
 
-enum Level { RISK_LOW, RISK_MEDIUM, RISK_HIGH };
-
-// ---------- State ----------
-DHT dht(PIN_DHT, DHT22);
-TFT_eSPI tft;
-
-float tempC = NAN, hum = NAN, depthCm = NAN, baselineDepth = -1.0f;
-int probeRaw = 0;
-bool wet = false, wasWet = false, demoMode = false, netOk = false;
-uint32_t stillSinceMs = 0, lastSample = 0, lastPost = 0;
-float standingH = 0.0f, risk = 0.0f;
-Level level = RISK_LOW;
-
-// ---------- Sensors ----------
-float readDistanceOnce(float speedCmPerUs) {
-  digitalWrite(PIN_TRIG, LOW);
-  delayMicroseconds(3);
-  digitalWrite(PIN_TRIG, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(PIN_TRIG, LOW);
-  unsigned long us = pulseIn(PIN_ECHO, HIGH, 30000UL);
-  if (us == 0) return NAN;
-  return us * speedCmPerUs / 2.0f;
-}
-
-// Median of 5 readings, with speed of sound corrected for temperature
-float readDistanceMedian() {
-  float t = isnan(tempC) ? 25.0f : tempC;
-  float speed = (331.3f + 0.606f * t) / 10000.0f;  // cm per microsecond
-  float v[5];
-  int n = 0;
+float distanceCm() {
+  float v[5]; int n = 0;
+  float speed = (331.3f + 0.606f * (isnan(tempC) ? 25 : tempC)) / 10000.0f;
   for (int i = 0; i < 5; i++) {
-    float d = readDistanceOnce(speed);
-    if (!isnan(d) && d >= 2.0f && d <= 400.0f) v[n++] = d;
+    digitalWrite(TRIG, LOW); delayMicroseconds(3);
+    digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
+    unsigned long us = pulseIn(ECHO_PIN, HIGH, 30000UL);
+    float d = us * speed / 2;
+    if (d >= 2 && d <= 400) v[n++] = d;
     delay(30);
   }
   if (n < 3) return NAN;
-  for (int i = 1; i < n; i++) {
-    float key = v[i];
-    int j = i - 1;
-    while (j >= 0 && v[j] > key) { v[j + 1] = v[j]; j--; }
-    v[j + 1] = key;
-  }
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { float t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
   return v[n / 2];
 }
 
-// The probe is powered only during the reading to reduce corrosion
-int readProbeAvg() {
-  digitalWrite(PIN_PROBE_PWR, HIGH);
-  delay(20);
-  long sum = 0;
-  for (int i = 0; i < 4; i++) { sum += analogRead(PIN_PROBE_SENSE); delay(2); }
-  digitalWrite(PIN_PROBE_PWR, LOW);
-  return (int)(sum / 4);
-}
-
-void sampleSensors() {
-  float t = dht.readTemperature();
-  float h = dht.readHumidity();
-  if (!isnan(t)) tempC = t;
-  if (!isnan(h)) hum = h;
-
-  float dist = readDistanceMedian();
-  depthCm = isnan(dist) ? NAN : fmaxf(0.0f, SENSOR_HEIGHT_CM - dist);
-  probeRaw = readProbeAvg();
-
-  bool probeWet = probeRaw > PROBE_WET_THRESHOLD;
-  wet = probeWet || (!isnan(depthCm) && depthCm >= MIN_DEPTH_CM);
-
-  Serial.printf("dist=%.1f depth=%.1f probe=%d T=%.1f H=%.0f wet=%d ",
-                dist, depthCm, probeRaw, tempC, hum, wet);
-}
-
-// ---------- Risk model ----------
-void resetStanding() {
-  wasWet = false;
-  baselineDepth = -1.0f;
-  standingH = 0.0f;
-  stillSinceMs = millis();
-}
-
-// Standing time = how long the water level has stayed within the tolerance
-void updateStanding() {
-  uint32_t now = millis();
-  if (!wet) { resetStanding(); return; }
-
-  if (!wasWet) {
-    wasWet = true;
-    stillSinceMs = now;
-    baselineDepth = isnan(depthCm) ? -1.0f : depthCm;
-  } else if (!isnan(depthCm)) {
-    if (baselineDepth < 0 || fabsf(depthCm - baselineDepth) > LEVEL_TOLERANCE_CM) {
-      baselineDepth = depthCm;
-      stillSinceMs = now;
-    }
-  }
-  float secPerHour = demoMode ? DEMO_SEC_PER_HOUR : REAL_SEC_PER_HOUR;
-  standingH = (now - stillSinceMs) / 1000.0f / secPerHour;
+int probeRead() {
+  digitalWrite(PROBE_PWR, HIGH); delay(20);
+  int x = analogRead(PROBE_IN);
+  digitalWrite(PROBE_PWR, LOW);          // powered only while reading
+  return x;
 }
 
 float scoreT(float t) {
-  if (isnan(t)) return 60.0f;                       
-  if (t >= 25 && t <= 30) return 100.0f;
-  if ((t >= 20 && t < 25) || (t > 30 && t <= 35)) return 60.0f;
-  return 20.0f;
+  if (isnan(t)) return 60;
+  if (t >= 25 && t <= 30) return 100;
+  return (t >= 20 && t <= 35) ? 60 : 20;
 }
+float scoreH(float h) { return isnan(h) ? 70 : h > 70 ? 100 : h >= 60 ? 70 : 30; }
 
-float scoreH(float h) {
-  if (isnan(h)) return 70.0f;
-  if (h > 70) return 100.0f;
-  if (h >= 60) return 70.0f;
-  return 30.0f;
-}
+void sample() {
+  Weather w = netWeather();
+  float t = dht.readTemperature(), h = dht.readHumidity();
+  tempC = isnan(t) ? w.temp : t;
+  hum = isnan(h) ? w.hum : h;
+  float d = distanceCm();
+  depth = isnan(d) ? NAN : max(0.0f, SENSOR_HEIGHT_CM - d);
+  int probe = probeRead();
+  bool was = wet;
+  wet = probe > PROBE_WET_THRESHOLD || (!isnan(depth) && depth >= 1.0f);
 
-void computeRisk() {
-  if (!wet) {
-    risk = 0.0f;
-  } else {
-    float s = fminf(standingH / STANDING_FULL_HOURS, 1.0f) * 100.0f;
-    risk = W_S * s + W_T * scoreT(tempC) + W_H * scoreH(hum);
+  uint32_t now = millis();
+  if (!wet) { baseDepth = -1; stillSince = now; }
+  else if (!was || (!isnan(depth) && (baseDepth < 0 || fabsf(depth - baseDepth) > 1.0f))) {
+    baseDepth = isnan(depth) ? -1 : depth; stillSince = now;
   }
-  level = risk > HIGH_ABOVE ? RISK_HIGH : (risk >= MEDIUM_FROM ? RISK_MEDIUM : RISK_LOW);
-  Serial.printf("still=%.2fh risk=%.0f %s%s\n", standingH, risk,
-                level == RISK_HIGH ? "HIGH" : (level == RISK_MEDIUM ? "MEDIUM" : "LOW"),
-                demoMode ? " [DEMO]" : "");
+  standingH = wet ? (now - stillSince) / 1000.0f / (demo ? 1.0f : 3600.0f) : 0;
+
+  // SW-420: water removed soon after a disturbance = verified intervention
+  if (was && !wet && lastDisturb && now - lastDisturb < 30000) event = "VERIFIED";
+
+  float s = min(standingH / 120.0f, 1.0f) * 100;
+  float r = min(w.rain / 10.0f, 1.0f) * 100;
+  risk = wet ? W_S * s + W_T * scoreT(tempC) + W_H * scoreH(hum) + W_R * r : 0;
+  confirmed = risk >= 65 && audioLatest().conf >= 0.8f;
+  Serial.printf("dist=%.1f probe=%d T=%.1f H=%.0f still=%.1fh risk=%.0f tier=%s\n", d, probe,
+                tempC, hum, standingH, risk, confirmed ? "CONFIRMED" : risk >= 65 ? "HABITAT" : "NORMAL");
+  displayUpdate({risk, depth, tempC, hum, standingH, audioLatest().conf,
+                 wet, confirmed, demo, netOk(), audioReady()});
 }
 
-const char* levelName(Level l) {
-  return l == RISK_HIGH ? "HIGH" : (l == RISK_MEDIUM ? "MEDIUM" : "LOW");
-}
-
-// ---------- Outputs ----------
-void driveLeds() {
-  bool g = level == RISK_LOW, y = level == RISK_MEDIUM, r = level == RISK_HIGH;
-  if (!HAS_YELLOW_LED && y) { g = true; r = true; }
-  digitalWrite(PIN_LED_G, g);
-  digitalWrite(PIN_LED_Y, HAS_YELLOW_LED ? y : LOW);
-  digitalWrite(PIN_LED_R, r);
-}
-
-void driveBuzzer(uint32_t now) {
-  bool on = level == RISK_HIGH && (now % 1000) < 150;  // short beep once per second
-  digitalWrite(PIN_BUZZER, on);
-}
-
-void drawLine(int y, const char* text, uint16_t color, uint8_t font = 2) {
-  tft.setTextColor(color, TFT_BLACK);
-  tft.setTextPadding(tft.width() - 8);
-  tft.drawString(text, 4, y, font);
-}
-
-void drawScreen() {
-  uint16_t col = level == RISK_HIGH ? TFT_RED : (level == RISK_MEDIUM ? TFT_YELLOW : TFT_GREEN);
-  char buf[40];
-
-  snprintf(buf, sizeof buf, "%d  %s", (int)roundf(risk), levelName(level));
-  drawLine(20, buf, col, 4);
-
-  if (isnan(depthCm)) snprintf(buf, sizeof buf, "Depth -- cm");
-  else snprintf(buf, sizeof buf, "Depth %.1f cm", depthCm);
-  drawLine(52, buf, TFT_WHITE);
-
-  if (isnan(tempC) || isnan(hum)) snprintf(buf, sizeof buf, "-- C   -- %%");
-  else snprintf(buf, sizeof buf, "%.1f C   %.0f %%", tempC, hum);
-  drawLine(68, buf, TFT_WHITE);
-
-  snprintf(buf, sizeof buf, "Still %.1f h", standingH);
-  drawLine(84, buf, TFT_WHITE);
-
-  drawLine(100, wet ? "Water: YES" : "Water: NO", wet ? TFT_CYAN : TFT_DARKGREY);
-
-  snprintf(buf, sizeof buf, "WiFi %s  Srv %s  %s",
-           WiFi.status() == WL_CONNECTED ? "OK" : "--", netOk ? "OK" : "--",
-           demoMode ? "DEMO" : "LIVE");
-  drawLine(tft.height() - 10, buf, demoMode ? TFT_ORANGE : TFT_DARKGREY, 1);
-}
-
-void drawStatic() {
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextPadding(0);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("StillWatch", 4, 0, 2);
-  tft.drawFastHLine(0, 18, tft.width(), TFT_DARKGREY);
-}
-
-// ---------- Network ----------
-void ensureWifi() {
-  static uint32_t lastTry = 0;
-  if (WiFi.status() == WL_CONNECTED) return;
-  if (lastTry != 0 && millis() - lastTry < 10000) return;
-  lastTry = millis();
-  WiFi.disconnect();
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-}
-
-bool postReading() {
-  if (WiFi.status() != WL_CONNECTED) return false;
-
+void report() {
+  Vector v = audioLatest();
+  Weather w = netWeather();
   JsonDocument doc;
-  doc["node_id"] = NODE_ID;
-  doc["lat"] = NODE_LAT;
-  doc["lon"] = NODE_LON;
-  if (!isnan(depthCm)) doc["depth_cm"] = depthCm;
+  time_t ts = time(nullptr);
+  doc["node_id"] = NODE_ID; doc["seq"] = ++seq;
+  doc["ts"] = ts > 1700000000 ? (long)ts : 0;
+  doc["lat"] = lat; doc["lon"] = lon; doc["gps_fix"] = gps.location.isValid();
+  if (!isnan(depth)) doc["depth_cm"] = depth;
   if (!isnan(tempC)) doc["temp_c"] = tempC;
   if (!isnan(hum)) doc["hum_pct"] = hum;
-  doc["water"] = wet;
-  doc["standing_h"] = standingH;
-  doc["risk"] = risk;
-  doc["level"] = levelName(level);
-  doc["demo"] = demoMode;
-
-  String body;
-  serializeJson(doc, body);
-
-  HTTPClient http;
-  http.setTimeout(4000);
-  http.begin(SERVER_URL);
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-API-Key", API_KEY);
-  int code = http.POST(body);
-  http.end();
-  Serial.printf("POST -> %d\n", code);
-  return code >= 200 && code < 300;
+  doc["rain_mm"] = w.rain; doc["water"] = wet;
+  doc["standing_h"] = standingH; doc["habitat_risk"] = risk;
+  doc["vector_rate_f"] = v.ratePerHour; doc["vector_conf"] = v.conf;
+  doc["species"] = v.species; doc["model"] = audioReady();
+  doc["tier"] = confirmed ? "CONFIRMED" : risk >= 65 ? "HABITAT" : "NORMAL";
+  doc["event"] = event; doc["disturb"] = disturbCount; doc["demo"] = demo;
+  String body; serializeJson(doc, body);
+  netSubmit(body);
+  event = ""; disturbCount = 0;
 }
 
-// ---------- Demo button ----------
-void handleButton() {
-  static bool last = HIGH;
-  static uint32_t lastChange = 0;
-  bool now = digitalRead(PIN_BOOT);
-  if (now != last && millis() - lastChange > 50) {
-    lastChange = millis();
-    last = now;
-    if (now == LOW) {
-      demoMode = !demoMode;
-      resetStanding();
-      Serial.printf("Demo mode %s\n", demoMode ? "ON" : "OFF");
-    }
-  }
-}
-
-void sampleAndUpdate() {
-  sampleSensors();
-  updateStanding();
-  computeRisk();
-  driveLeds();
-  drawScreen();
-}
-
-// ---------- Arduino ----------
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_TRIG, OUTPUT);
-  pinMode(PIN_ECHO, INPUT);
-  pinMode(PIN_PROBE_PWR, OUTPUT);
-  digitalWrite(PIN_PROBE_PWR, LOW);
-  pinMode(PIN_LED_G, OUTPUT);
-  pinMode(PIN_LED_Y, OUTPUT);
-  pinMode(PIN_LED_R, OUTPUT);
-  pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_BOOT, INPUT_PULLUP);
-  analogReadResolution(12);
-  analogSetPinAttenuation(PIN_PROBE_SENSE, ADC_11db);
-
+  for (int p : {PROBE_PWR, TRIG, LED_G, LED_Y, LED_R, BUZZ}) pinMode(p, OUTPUT);
+  pinMode(ECHO_PIN, INPUT); pinMode(VIB, INPUT); pinMode(BOOT, INPUT_PULLUP);
+  for (int p : {LED_G, LED_Y, LED_R}) { digitalWrite(p, HIGH); delay(250); digitalWrite(p, LOW); }
   dht.begin();
-  tft.init();
-  tft.setRotation(1);
-  drawStatic();
-
-  WiFi.mode(WIFI_STA);
-  ensureWifi();
-
-  // Quick LED self-test so wiring problems show up immediately
-  digitalWrite(PIN_LED_G, HIGH); delay(250);
-  digitalWrite(PIN_LED_Y, HIGH); delay(250);
-  digitalWrite(PIN_LED_R, HIGH); delay(250);
-  digitalWrite(PIN_LED_G, LOW); digitalWrite(PIN_LED_Y, LOW); digitalWrite(PIN_LED_R, LOW);
-
-  resetStanding();
-  delay(2000);  
-  sampleAndUpdate();
-  lastSample = millis();
+  displayBegin();
+  Serial2.begin(9600, SERIAL_8N1, GPS_RX, -1);
+  attachInterrupt(digitalPinToInterrupt(VIB), onVib, CHANGE);
+  netBegin();
+  audioBegin();
+  stillSince = millis();
 }
 
 void loop() {
-  handleButton();
-  ensureWifi();
+  static uint32_t lastSample = 0, lastPost = 0, lastVib = 0, lastGps = 0;
+  static bool lastBtn = HIGH;
   uint32_t now = millis();
 
-  if (now - lastSample >= SAMPLE_MS) {
-    lastSample = now;
-    sampleAndUpdate();
+  while (Serial2.available()) gps.encode(Serial2.read());
+  if (gps.location.isValid() && (lastGps == 0 || now - lastGps > 60000)) {
+    lastGps = now; lat = gps.location.lat(); lon = gps.location.lng();
   }
-  if (now - lastPost >= POST_MS) {
-    lastPost = now;
-    netOk = postReading();
+
+  bool btn = digitalRead(BOOT);
+  if (btn == LOW && lastBtn == HIGH) { demo = !demo; stillSince = now; Serial.printf("demo=%d\n", demo); delay(50); }
+  lastBtn = btn;
+
+  if (now - lastVib >= 2000) {             // 3+ edges in 2 s = disturbance
+    lastVib = now;
+    noInterrupts(); uint32_t n = pulses; pulses = 0; interrupts();
+    if (n >= 3) { lastDisturb = now; disturbCount++; if (wet && !*event) event = "TAMPER"; }
   }
-  driveBuzzer(now);
+
+  if (now - lastSample >= 5000 || (demo && now - lastSample >= 1000)) { lastSample = now; sample(); }
+  if (now - lastPost >= 10000 || !strcmp(event, "VERIFIED")) { lastPost = now; report(); }
+
+  digitalWrite(LED_G, risk < 35);
+  digitalWrite(LED_Y, risk >= 35 && risk < 65);
+  digitalWrite(LED_R, risk >= 65);
+  digitalWrite(BUZZ, risk >= 65 && now % (confirmed ? 400 : 1000) < 150);
 }

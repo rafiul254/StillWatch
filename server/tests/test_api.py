@@ -1,87 +1,63 @@
-"""API tests for the StillWatch server.
-
-Run from the server/ folder:
-    pip install -r requirements-dev.txt
-    pytest
-"""
-import os
-import sys
-
+import json, os, sys
 import pytest
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["STILLWATCH_WEATHER"] = "0"
+import app as s  # noqa: E402
 
-import app as server  # noqa: E402
-
-HEADERS = {"X-API-Key": server.API_KEY}
-GOOD = {
-    "node_id": "node-01", "lat": 23.8103, "lon": 90.4125,
-    "depth_cm": 3.0, "temp_c": 25.5, "hum_pct": 69, "water": True,
-    "standing_h": 0.0, "risk": 44, "level": "MEDIUM", "demo": False,
-}
+GOOD = {"node_id": "sw-01", "lat": 23.8, "lon": 90.4, "water": True, "standing_h": 70,
+        "habitat_risk": 72, "tier": "HABITAT", "event": "", "vector_conf": 0, "vector_rate_f": 0}
 
 
 @pytest.fixture()
-def client():
-    server.nodes.clear()
-    server.history.clear()
-    return server.app.test_client()
+def c(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setattr(s, "NODE_KEYS", {"sw-01": "k"})
+    monkeypatch.setattr(s, "ADMIN_KEY", "admin")
+    s.sent = []
+    monkeypatch.setattr(s, "telegram", s.sent.append)
+    s._sent.clear()
+    return s.app.test_client()
 
 
-def test_accepts_valid_reading(client):
-    r = client.post("/api/data", json=GOOD, headers=HEADERS)
-    assert r.status_code == 200
-    assert r.get_json() == {"ok": True}
+def send(c, d=GOOD, prev="0", key="k", tamper=b""):
+    body = json.dumps(d).encode()
+    h = s.sign(key, prev, body)
+    return c.post("/api/data", data=body + tamper, headers={
+        "X-Node-ID": "sw-01", "X-API-Key": key, "X-Prev-Hash": prev, "X-Hash": h}), h
 
 
-def test_rejects_wrong_api_key(client):
-    r = client.post("/api/data", json=GOOD, headers={"X-API-Key": "wrong"})
-    assert r.status_code == 401
+def test_auth_and_tamper(c):
+    assert send(c, key="bad")[0].status_code == 401
+    assert send(c, tamper=b" ")[0].status_code == 401
 
 
-def test_rejects_missing_api_key(client):
-    assert client.post("/api/data", json=GOOD).status_code == 401
+def test_validation(c):
+    assert send(c, {**GOOD, "habitat_risk": 500})[0].status_code == 400
+    assert send(c, {**GOOD, "tier": "X"})[0].status_code == 400
 
 
-def test_rejects_unsafe_node_id(client):
-    r = client.post("/api/data", json={**GOOD, "node_id": "../etc"}, headers=HEADERS)
-    assert r.status_code == 400
+def test_chain_order_and_break(c):
+    r, h = send(c)
+    r2, _ = send(c, {**GOOD, "standing_h": 71}, prev=h)
+    r3, _ = send(c, {**GOOD, "standing_h": 72}, prev="wrong")
+    assert r.json["chain_ok"] and r2.json["chain_ok"] and not r3.json["chain_ok"]
 
 
-@pytest.mark.parametrize("field,value", [("risk", 500), ("risk", -1), ("temp_c", 200), ("hum_pct", 150)])
-def test_rejects_out_of_range_values(client, field, value):
-    r = client.post("/api/data", json={**GOOD, field: value}, headers=HEADERS)
-    assert r.status_code == 400
+def test_replay_is_idempotent_and_persisted(c):
+    send(c); send(c)
+    assert len(c.get("/api/history/sw-01").json) == 1
+    assert c.get("/api/nodes").json[0]["tier"] == "HABITAT"
 
 
-def test_rejects_unknown_level(client):
-    r = client.post("/api/data", json={**GOOD, "level": "EXTREME"}, headers=HEADERS)
-    assert r.status_code == 400
+def test_telegram_dedupe(c):
+    import threading
+    send(c); send(c, {**GOOD, "standing_h": 71})
+    for t in threading.enumerate():
+        if t is not threading.current_thread():
+            t.join(1)
+    assert len(s.sent) == 1
 
 
-def test_optional_fields_may_be_missing(client):
-    reading = {k: v for k, v in GOOD.items() if k not in ("temp_c", "hum_pct", "depth_cm")}
-    assert client.post("/api/data", json=reading, headers=HEADERS).status_code == 200
-
-
-def test_node_appears_online_with_latest_reading(client):
-    client.post("/api/data", json=GOOD, headers=HEADERS)
-    nodes = {n["node_id"]: n for n in client.get("/api/nodes").get_json()}
-    assert nodes["node-01"]["online"] is True
-    assert nodes["node-01"]["risk"] == 44
-
-
-def test_simulated_sites_are_labelled(client):
-    nodes = client.get("/api/nodes").get_json()
-    simulated = [n for n in nodes if n["simulated"]]
-    assert all(n["node_id"].startswith("sim-") for n in simulated)
-
-
-def test_history_grows_with_each_reading(client):
-    for _ in range(3):
-        client.post("/api/data", json=GOOD, headers=HEADERS)
-    assert len(client.get("/api/history/node-01").get_json()) == 3
-
-
-def test_dashboard_page_loads(client):
-    assert client.get("/").status_code == 200
+def test_intervention_needs_admin(c):
+    assert c.post("/api/intervention/sw-01").status_code == 401
+    assert c.post("/api/intervention/sw-01", headers={"X-API-Key": "admin"}).status_code == 200

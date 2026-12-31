@@ -25,3 +25,9 @@ Thumbs.db
 *.mp4
 *.mov
 *.zip
+
+server/*.db
+ml/raw/
+ml/noise/
+ml/data/
+firmware/include/config.h
