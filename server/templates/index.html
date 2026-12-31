@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="bn">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,7 +45,7 @@ li button[aria-current="true"]{background:var(--mist)}
 <body>
 <header>
   <h1>StillWatch</h1>
-  <p>Standing-water risk at monitored sites</p>
+  <p>স্থির পানি ও এডিস ঝুঁকি, অগ্রাধিকার অনুযায়ী</p>
   <span id="status">Connecting</span>
 </header>
 <main>
@@ -65,10 +65,10 @@ li button[aria-current="true"]{background:var(--mist)}
     <p id="story">Waiting for the first reading.</p>
     <p id="siteName"></p>
     <dl>
-      <dt>Water depth</dt><dd id="vDepth">--</dd>
-      <dt>Temperature</dt><dd id="vTemp">--</dd>
-      <dt>Humidity</dt><dd id="vHum">--</dd>
-      <dt>Last update</dt><dd id="vAge">--</dd>
+      <dt>পানির গভীরতা</dt><dd id="vDepth">--</dd>
+      <dt>তাপমাত্রা</dt><dd id="vTemp">--</dd>
+      <dt>আর্দ্রতা</dt><dd id="vHum">--</dd>
+      <dt>শেষ আপডেট</dt><dd id="vAge">--</dd>
     </dl>
     <canvas id="chart" height="140" aria-label="Risk score over time"></canvas>
     <p id="chartNote">Risk score over time. Dashed bands mark 35 and 65.</p>
@@ -79,12 +79,12 @@ li button[aria-current="true"]{background:var(--mist)}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const COLORS = {LOW: '#2F8F5B', MEDIUM: '#D9A400', HIGH: '#C8372D', OFF: '#9AA8A5'};
-const NAMES = {LOW: 'Low risk', MEDIUM: 'Medium risk', HIGH: 'High risk'};
+const NAMES = {LOW: 'কম ঝুঁকি', MEDIUM: 'মাঝারি ঝুঁকি', HIGH: 'বেশি ঝুঁকি'};
 let nodes = [], selected = null, map, markers = {}, fitted = false;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (v, d, unit) => (v === null || v === undefined) ? '--' : v.toFixed(d) + unit;
-const colorOf = n => n.online ? COLORS[n.level] : COLORS.OFF;
+const colorOf = n => !n.online ? COLORS.OFF : n.tier === 'CONFIRMED' ? '#7A1FA2' : COLORS[n.level];
 
 function init() {
   map = L.map('map').setView([23.8103, 90.4125], 12);
@@ -136,7 +136,7 @@ function drawList() {
     <li><button data-id="${esc(n.node_id)}" ${n.node_id === selected ? 'aria-current="true"' : ''}>
       <span class="dot" style="background:${colorOf(n)}"></span>
       <span>${esc(n.node_id)}</span>
-      <span class="tag">${n.simulated ? 'simulated' : (n.online ? NAMES[n.level] : 'offline')}</span>
+      <span class="tag">${n.simulated ? 'simulated' : (!n.online ? 'অফলাইন' : n.tier === 'CONFIRMED' ? 'CONFIRMED' : NAMES[n.level])}</span>
     </button></li>`).join('');
   document.querySelectorAll('#list button').forEach(b => b.onclick = () => select(b.dataset.id));
 }
@@ -149,7 +149,7 @@ function drawHero() {
   const col = colorOf(n);
   document.getElementById('score').textContent = Math.round(n.risk);
   const lt = document.getElementById('levelText');
-  lt.textContent = n.online ? NAMES[n.level] : 'Offline';
+  lt.textContent = !n.online ? 'অফলাইন' : n.tier === 'CONFIRMED' ? 'CONFIRMED: স্ত্রী এডিস' : NAMES[n.level];
   lt.style.color = col;
   const fill = document.getElementById('fill');
   fill.style.height = n.risk + '%';
@@ -159,6 +159,8 @@ function drawHero() {
   if (n.simulated) story = 'Simulated site shown for demonstration.';
   else if (!n.water) story = 'No standing water detected here.';
   else story = 'This water has stood still for ' + n.standing_h.toFixed(1) + ' hours' + (n.demo ? ' (demo clock).' : '.');
+  if (n.demo) story = '[DEMO] ' + story;
+  if (!n.chain_ok) story += ' সতর্কতা: hash chain মেলেনি।';
   document.getElementById('story').textContent = story;
   document.getElementById('siteName').textContent = n.node_id;
   document.getElementById('vDepth').textContent = fmt(n.depth_cm, 1, ' cm');
