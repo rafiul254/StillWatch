@@ -9,7 +9,7 @@
   <img alt="ESP32" src="https://img.shields.io/badge/ESP32-Arduino-E7352C?style=for-the-badge&logo=espressif&logoColor=white">
   <img alt="PlatformIO" src="https://img.shields.io/badge/PlatformIO-firmware-F5822A?style=for-the-badge&logo=platformio&logoColor=white">
   <img alt="Flask" src="https://img.shields.io/badge/Flask-server-000000?style=for-the-badge&logo=flask&logoColor=white">
-  <img alt="Status: working prototype" src="https://img.shields.io/badge/status-working%20prototype-2FA06B?style=for-the-badge">
+  <img alt="Status: working prototype" src="https://img.shields.io/badge/version-2.0-2FA06B?style=for-the-badge">
   <img alt="UN SDGs 3, 11 and 13" src="https://img.shields.io/badge/SDG-3%20%7C%2011%20%7C%2013-12292F?style=for-the-badge">
 </p>
 
@@ -28,18 +28,29 @@
 
 ## Overview
 
-Dengue is spread by *Aedes* mosquitoes, which breed in small pools of standing water: a flower tray, a rooftop pot, a blocked drain. From egg to flying mosquito takes roughly 7 to 10 days. Bangladesh had a record dengue season in 2023, with more than 300,000 reported cases and over 1,700 deaths (DGHS). Today, control usually starts after people fall ill, and nobody is watching the water itself.
+Dengue is spread by *Aedes* mosquitoes, which breed in small pools of standing water: a flower tray, a rooftop pot, a blocked drain. From egg to flying mosquito takes roughly 7 to 10 days. Bangladesh had a record dengue season in 2023, with more than 300,000 reported cases and over 1,700 deaths, and 2026 had 195,360 cases and 565 deaths by 26 December (DGHS). Today, control usually starts after people fall ill, and nobody is watching the water itself.
 
-**StillWatch** closes that gap. A small sensor node sits above a water source, measures the water level, counts **how long the water has stood unchanged**, combines that with temperature and humidity into a **0 to 100 risk score**, and shows green, yellow or red locally and on a live map dashboard.
+**StillWatch** closes that gap. A small sensor node sits above a water source, measures the water level, counts **how long the water has stood unchanged**, combines that with temperature, humidity and rain into a **0 to 100 risk score**, and shows green, yellow or red locally and on a live map dashboard. Version 2 adds an acoustic check for female *Aedes* mosquitoes, Bangla Telegram alerts and cleanup verification.
 
 | | |
 |---|---|
 | **What** | Standing-water monitoring node plus a live risk-map dashboard |
 | **Why** | Find breeding sites days before mosquitoes emerge, not after cases appear |
-| **Hardware** | ESP32, HC-SR04 ultrasonic sensor, DHT22, water probe, TFT display, LEDs, buzzer |
+| **Hardware** | ESP32, HC-SR04 ultrasonic sensor, DHT22, water probe, INMP441 mic, SW-420, GPS, TFT, LEDs, buzzer |
 | **Software** | C++ firmware (PlatformIO) and a Python Flask server with a Leaflet map dashboard |
-| **Cost** | Estimated under BDT 2,000 per node for the parts used |
-| **Status** | Working prototype: sensing, on-device scoring, WiFi reporting and live dashboard |
+| **Cost** | Estimated BDT 2,500-3,000 per node |
+| **Status** | v2: server tested by automated tests; v2 firmware awaiting hardware testing; acoustic model not yet trained |
+
+## What is new in version 2
+
+| Area | Version 1 | Version 2 |
+|---|---|---|
+| Evidence | Standing water and climate | Adds rain and a female-*Aedes* wingbeat classifier (model pending) |
+| Network loss | Readings lost | Offline queue with signed hash chain (HMAC) |
+| Server | In memory, one shared key | SQLite, one key per node |
+| Alerts | Local only | Local plus Bangla Telegram |
+| Follow-up | None | SW-420 based cleanup verification |
+| Location | Fixed | NEO-6M GPS |
 
 ## Key features
 
@@ -52,38 +63,26 @@ Dengue is spread by *Aedes* mosquitoes, which breed in small pools of standing w
 
 ## How it works
 
-<p align="center">
-  <img src="assets/architecture.svg" alt="Architecture: sensors to ESP32 to WiFi to Flask server to dashboard, with local alerts on the ESP32" width="100%">
-</p>
-
-1. **Sense.** The HC-SR04 measures the distance to the water surface, a two-wire probe confirms that water is present, and the DHT22 measures temperature and humidity.
-2. **Think.** The ESP32 tracks how long the level has stayed within a 1 cm tolerance and calculates the risk score.
-3. **Alert.** The TFT display, LEDs and buzzer show the result on the spot.
-4. **Share.** Every 10 seconds the node sends a JSON reading over HTTP, with an API key, to the Flask server, which feeds the live map dashboard.
+```text
+level, probe, DHT22, rain, mic, SW-420, GPS
+  -> ESP32 (risk score + classifier) -> TFT, LEDs, buzzer
+  -> signed HTTP (offline queue) -> Flask + SQLite -> map + Telegram
+```
 
 ## Risk model
 
-<p align="center">
-  <img src="assets/risk-model.svg" alt="Risk score bar from 0 to 100: Low below 35, Medium 35 to 65, High above 65" width="100%">
-</p>
+`R = 0.45 S + 0.25 T + 0.15 H + 0.15 Rain` (0 to 100; `R = 0` without water).
 
-The score is `R = 0.5 S + 0.3 T + 0.2 H`, on a scale of 0 to 100. When no water is detected, `R = 0`.
+| Signal | Scoring |
+|---|---|
+| **S** standing time | hours unchanged &divide; 120, capped at 100% |
+| **T** temperature | 100 at 25-30 &deg;C, 60 at 20-35 &deg;C otherwise, else 20 |
+| **H** humidity | 100 above 70%, 70 at 60-70%, else 30 |
+| **Rain** | current precipitation in mm &divide; 10, capped at 100% |
 
-| Signal | Meaning | Scoring |
-|---|---|---|
-| **S** (50%) | Standing time | hours of unchanged level &divide; 120, capped at 100% |
-| **T** (30%) | Temperature | 100 at 25 to 30 &deg;C, 60 at 20 to 25 or 30 to 35 &deg;C, otherwise 20 |
-| **H** (20%) | Humidity | 100 above 70%, 70 at 60 to 70%, otherwise 30 |
+Low below 35 (green), Medium 35 to 65 (yellow), High from 65 (red and buzzer). **Confirmed** means High plus a female-*Aedes* detection with confidence of at least 0.8.
 
-| Score | Level | LED | Buzzer |
-|---|---|---|---|
-| below 35 | Low | Green | off |
-| 35 to 65 | Medium | Yellow | off |
-| above 65 | High | Red | beeps once per second |
-
-**Worked example.** A reading of 25.5 &deg;C and 69% humidity with water just detected gives `T = 100`, `H = 70` and `S = 0`, so `R = 0.5×0 + 0.3×100 + 0.2×70 = 44` (Medium). After about 50 hours of unchanged water, `S` reaches about 42 and the score passes 65 (High).
-
-> The weights and thresholds are an initial heuristic based on the 7 to 10 day breeding cycle. They are not clinically validated and are meant to be tuned with field data.
+> The weights are an initial heuristic, not clinically validated. `ml/calibrate.py` can refit them once real field data exists.
 
 ## Prototype
 
@@ -102,51 +101,9 @@ The score is `R = 0.5 S + 0.3 T + 0.2 H`, on a scale of 0 to 100. When no water 
 
 ## Hardware
 
-| Part | Qty | Purpose |
-|---|---|---|
-| ESP32 DevKit | 1 | Controller, on-device risk scoring, WiFi |
-| HC-SR04 ultrasonic sensor | 1 | Water level, mounted above the water (not waterproof) |
-| DHT22 | 1 | Temperature and humidity |
-| Two bare wire tips (water probe) | 2 | Detects whether water is present |
-| TFT display (ST7735 or ILI9341, SPI) | 1 | Local readout |
-| LEDs: green, yellow, red | 3 | Risk indicator |
-| Active buzzer | 1 | Audible alert at High risk |
-| Resistors: 4.7k, 10k, 33k, 330&Omega; | 1, 1, 1, 3 | Echo divider, probe pull-down, LED limiting |
-| Breadboard, jumper wires, USB cable | - | Assembly and power |
+Full parts list, pin map and wiring diagram: [docs/HARDWARE.md](docs/HARDWARE.md).
 
-<details>
-<summary><b>Wiring and pin map (click to expand)</b></summary>
-
-<br>
-
-| Part and pin | ESP32 | Notes |
-|---|---|---|
-| TFT VCC and LED | 3V3 | |
-| TFT GND | GND | |
-| TFT CS | GPIO5 | |
-| TFT RESET | GPIO33 | |
-| TFT A0 (DC) | GPIO19 | |
-| TFT SDA (MOSI) | GPIO23 | SPI data, not I2C |
-| TFT SCK | GPIO18 | |
-| DHT22 VCC, GND | 3V3, GND | |
-| DHT22 DATA | GPIO4 | add a 10k pull-up to 3V3 for a bare 4-pin sensor |
-| HC-SR04 VCC | VIN (5 V) | not 3V3 |
-| HC-SR04 GND | GND | |
-| HC-SR04 TRIG | GPIO26 | |
-| HC-SR04 ECHO | GPIO27 | **through a divider**: ECHO &rarr; 4.7k &rarr; junction (GPIO27) &rarr; 10k &rarr; GND |
-| Probe wire A | GPIO25 | powered only while reading, to limit corrosion |
-| Probe wire B | GPIO34 | 33k from this pin to GND |
-| Green LED | GPIO16 | through 330&Omega;, long leg towards the resistor |
-| Yellow LED | GPIO17 | through 330&Omega; |
-| Red LED | GPIO21 | through 330&Omega; |
-| Buzzer (+) | GPIO13 | other leg to GND |
-| BOOT button | GPIO0 | toggles demo mode |
-
-> **Important:** the HC-SR04 Echo pin outputs 5 V. The 4.7k and 10k divider brings it down to about 3.4 V, which the ESP32 input can safely read. Never connect Echo directly to a GPIO pin.
-
-**Water probe.** Fix two jumper-wire tips 1 to 2 cm apart, pointing down, with the bare metal in the water. When water bridges the tips, current flows from GPIO25 through the water to GPIO34 and the 33k resistor sets the reading. Dry tips read close to 0 and wet tips read well above 600. Plain tap water works; distilled water does not conduct.
-
-</details>
+Changes from version 1: TFT RESET moved to GPIO25, probe power moved to GPIO22, and the INMP441, SW-420 and GPS were added. The HC-SR04 ECHO pin must go through the 4.7k/10k divider.
 
 ## Quick start
 
@@ -166,9 +123,12 @@ python -m venv .venv
 # macOS/Linux:  source .venv/bin/activate
 pip install -r requirements.txt
 
-# Choose your own long random key (the node must use the same one)
-# Windows (PowerShell):  $env:STILLWATCH_API_KEY="your-long-random-key"
-# macOS/Linux:           export STILLWATCH_API_KEY="your-long-random-key"
+# Windows PowerShell
+$env:STILLWATCH_NODE_KEYS="sw-01:long-random-key"
+$env:STILLWATCH_ADMIN_KEY="another-key"
+$env:TELEGRAM_BOT_TOKEN="token-from-BotFather"
+$env:TELEGRAM_CHAT_ID="your-chat-id"
+# macOS/Linux: use export NAME="value"
 
 python app.py
 ```
@@ -178,7 +138,7 @@ Open <http://localhost:5000>. Find your computer's IP address (`ipconfig` or `if
 ### 3. Flash the node
 
 1. Open the `firmware/` folder in VS Code with the PlatformIO extension.
-2. Copy `include/config.example.h` to `include/config.h` and set your WiFi name and password, `SERVER_URL` (your computer's IP), the same `API_KEY`, and `SENSOR_HEIGHT_CM`.
+2. Copy `include/config.example.h` to `include/config.h` and set your WiFi name and password, `SERVER_URL` (your computer's IP), the same node key as `API_KEY`, `SENSOR_HEIGHT_CM`.
 3. Select the environment that matches your display: `st7735` or `ili9341`.
 4. Upload, then open the serial monitor at 115200 baud.
 
@@ -187,20 +147,20 @@ The ESP32 and the computer must be on the same network. A phone hotspot works we
 ### 4. Calibrate (about 2 minutes)
 
 - **Water level.** With the tray empty, read `dist=` in the serial monitor and set `SENSOR_HEIGHT_CM` to that value. An empty tray should then report a depth of about 0.
-- **Probe.** Dry tips should read close to 0 and wet tips well above 600. Adjust `PROBE_WET_THRESHOLD` in `src/main.cpp` if needed.
+- **Probe.** Dry tips should read close to 0 and wet tips well above 600. Adjust `PROBE_WET_THRESHOLD` in `include/config.h` if needed. The acoustic model is optional: see [docs/DATASETS.md](docs/DATASETS.md).
 
 ## Demo: the three states
 
 | State | What to do | Expected result |
 |---|---|---|
 | **Low (green)** | Empty tray, dry probe tips | `risk=0`, green LED, display shows "Water: NO" |
-| **Medium (yellow)** | Add water and put both probe tips in it | `risk` about 44, yellow LED, "Water: YES" |
+| **Medium (yellow)** | Add water and put both probe tips in it | `risk` about 36, yellow LED, "Water: YES" |
 | **High (red)** | Keep the water still and press the **BOOT** button | footer shows DEMO, the score rises, then passes 65 and the red LED and buzzer start |
 
 Example serial output (live mode):
 
 ```text
-dist=17.0 depth=3.0 probe=4095 T=25.5 H=69 wet=1 still=0.00h risk=44 MEDIUM
+dist=17.0 probe=4095 T=25.5 H=69 still=0.0h risk=36 tier=NORMAL
 ```
 
 In demo mode, one second counts as one simulated hour. Moving the water by more than 1 cm restarts the standing timer.
@@ -219,66 +179,45 @@ pytest
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/data` | Node submits a reading. Requires the `X-API-Key` header. |
-| `GET` | `/api/nodes` | Latest reading and online status for every node |
-| `GET` | `/api/history/<node_id>` | Recent risk history for one node |
-| `GET` | `/` | Live dashboard |
+| `POST` | `/api/data` | Signed reading: `X-Node-ID`, `X-API-Key`, `X-Prev-Hash`, `X-Hash` |
+| `GET` | `/api/nodes` | Latest reading per node, highest priority first |
+| `GET` | `/api/history/<node_id>` | Risk history |
+| `POST` | `/api/intervention/<node_id>` | Log a cleanup (admin key) |
 
-```bash
-curl -X POST http://localhost:5000/api/data \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: your-long-random-key" \
-  -d '{"node_id":"node-01","lat":23.8103,"lon":90.4125,"depth_cm":3.0,
-       "temp_c":25.5,"hum_pct":69,"water":true,"standing_h":0.0,
-       "risk":44,"level":"MEDIUM","demo":false}'
-```
+Try it without hardware: `python server/simulate.py sw-01 long-random-key`
 
 ## Project structure
 
 ```text
-StillWatch/
-├── assets/                  Animated banner, architecture, risk-model and footer graphics
-├── docs/images/             Prototype photo and dashboard screenshot
-├── firmware/                ESP32 firmware (PlatformIO)
-│   ├── include/config.example.h
-│   ├── platformio.ini
-│   └── src/main.cpp
-├── server/                  Flask API and dashboard
-│   ├── app.py
-│   ├── requirements.txt
-│   ├── requirements-dev.txt
-│   ├── templates/index.html
-│   └── tests/test_api.py
-├── LICENSE
-└── README.md
+firmware/   ESP32 code (main, audio, net, display)
+server/     Flask API, dashboard, simulator, tests
+ml/         dataset preparation and weight calibration
+docs/       hardware, calibration, datasets, tests, images
+assets/     graphics
 ```
 
 ## Security
 
-- Every reading must carry a valid `X-API-Key`; the key is compared in constant time.
-- The server validates every field and rejects out-of-range values, malformed node names and oversized requests.
-- WiFi credentials and the API key live in `firmware/include/config.h`, which is excluded from version control.
-- The prototype uses plain HTTP on a local network. HTTPS and a separate key per node are planned for real deployments.
+- Per-node keys; every reading is signed with HMAC-SHA256.
+- Input validation and a request size limit.
+- Keys and Telegram token stay out of version control.
+- Plain HTTP on a local network: use a private hotspot; add HTTPS before real use.
 
 ## Known limitations
 
-- The HC-SR04 is not waterproof, so it is mounted above the water, never in it.
-- The probe tips can corrode over time. They are powered only while a reading is taken.
-- Server data is held in memory and is lost when the server restarts.
-- The dashboard map shows three clearly labelled **simulated** sites next to the real node, to illustrate a city-wide network. Set `STILLWATCH_SIM=0` to hide them.
-- The risk weights are a heuristic and still need calibration with real field data.
+- The acoustic model is not trained yet, so no node reports Confirmed.
+- The microphone works only at close range.
+- The HC-SR04 is not waterproof.
+- Power is USB only, and the risk weights are uncalibrated.
 
 ## Roadmap
 
-- [x] Firmware: sensing, standing-time tracking, risk score, TFT, LEDs and buzzer
-- [x] REST API and live map dashboard with trend chart
-- [x] Working prototype sending live readings to the dashboard
-- [ ] Waterproof level sensor (JSN-SR04T)
-- [ ] ESP32-CAM with TinyML to detect containers likely to hold stagnant water
-- [ ] Solar power and a LoRa mesh for areas without WiFi
-- [ ] HTTPS, per-node keys and a persistent database
-- [ ] Field calibration of the risk weights with real data
-- [ ] SMS alerts in Bangla
+- [x] Sensing, risk score, TFT and local alerts
+- [x] SQLite, per-node keys, signed records, Telegram alert code
+- [ ] Hardware testing of version 2
+- [ ] Train and test the acoustic model
+- [ ] Waterproof sensor, solar power and LoRa
+- [ ] HTTPS and a field pilot
 
 ## Sustainable Development Goals
 
